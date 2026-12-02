@@ -4,6 +4,7 @@
 
 #include "base/src/fml/platform/harmony/concurrent_loop_backend_ffrt.h"
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
