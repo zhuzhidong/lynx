@@ -27,6 +27,7 @@ template("lynx_base_source_set") {
                            "*",
                            [
                              "configs",
+                             "enable_exceptions",
                              "public_configs",
                            ])
 
@@ -57,6 +58,15 @@ template("lynx_base_source_set") {
       libs += [ "log" ]
     }
     configs += base_configs
+    if (defined(invoker.enable_exceptions) && invoker.enable_exceptions) {
+      # base is compiled without exceptions. Drop the two configs that turn
+      # them off, and keep the other private flags.
+      configs -= base_configs
+      if (is_android || is_harmony) {
+        configs -= [ "//build/config/gcc:no_exceptions" ]
+      }
+      configs += rebase_path([ ":base_private_config_with_exceptions" ])
+    }
     public_configs += base_public_configs
     if (is_apple) {
       configs += darwin_config

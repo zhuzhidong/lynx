@@ -26,6 +26,30 @@ namespace fml {
 
 class ConcurrentTaskRunner;
 
+// Handle to a task posted with ConcurrentMessageLoop::PostTaskAndWaitable.
+// Wait() blocks until that task is done. The handle can be copied, and every
+// copy waits on the same task. How the task is waited on is private to base.
+class BASE_EXPORT ConcurrentTaskHandle {
+ public:
+  // An empty handle, whose Wait() returns at once.
+  ConcurrentTaskHandle() = default;
+
+  // Blocks the calling thread until the task is done. Once the task is done it
+  // returns immediately, so it may be called any number of times, from any
+  // thread except a worker thread of the loop the task was posted to.
+  void Wait() const;
+
+ private:
+  friend class ConcurrentMessageLoop;
+
+  class State;
+
+  explicit ConcurrentTaskHandle(std::shared_ptr<State> state)
+      : state_(std::move(state)) {}
+
+  std::shared_ptr<State> state_;
+};
+
 class BASE_EXPORT ConcurrentMessageLoop
     : public std::enable_shared_from_this<ConcurrentMessageLoop> {
  public:
@@ -47,6 +71,15 @@ class BASE_EXPORT ConcurrentMessageLoop
   ~ConcurrentMessageLoop();
 
   void PostTask(base::closure task);
+
+  // Posts a task and returns a handle that can be used to wait until the task
+  // is done, whatever backend the loop runs on. Dropping the handle does not
+  // affect the task, which still runs.
+  //
+  // When called on a worker thread of this loop, or after the loop has been
+  // terminated, the task is not posted: it runs on the calling thread before
+  // this method returns, and the handle is already done.
+  ConcurrentTaskHandle PostTaskAndWaitable(base::closure task);
 
   // Returns true if the calling thread is one of the worker threads owned by
   // this concurrent message loop.

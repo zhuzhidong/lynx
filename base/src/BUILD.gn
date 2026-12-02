@@ -42,6 +42,21 @@ group("base_group") {
   ]
 }
 
+# The waitable task of fml::ConcurrentMessageLoop: PostTaskAndWaitable and its
+# handle. The waiters have to be signaled when the task exits with an
+# exception as well, which takes a catch clause, so this translation unit is
+# compiled with exceptions enabled, unlike the rest of base. It uses symbols of
+# base_core, which depends on it, and the two are always linked together.
+lynx_base_source_set("concurrent_task_handle") {
+  visibility = [
+    ":*",
+    "../platform/darwin:*",
+  ]
+  public = [ "../include/fml/concurrent_message_loop.h" ]
+  sources = [ "fml/concurrent_task_handle.cc" ]
+  enable_exceptions = true
+}
+
 group("base_for_oliver") {
   public_deps = [
     ":base_log",
@@ -97,30 +112,44 @@ config("base_public_config") {
   configs = [ ":base_log_public_config" ]
 }
 
+# Compiler flags shared by the two private configs below.
+_base_private_cflags = [
+  "-ffunction-sections",
+  "-fdata-sections",
+  "-fvisibility=hidden",
+  "-fvisibility-inlines-hidden",
+  "-fno-short-enums",
+  "-fno-stack-protector",
+  "-fno-strict-aliasing",
+  "-Wextra",
+  "-Wno-unused-parameter",
+]
+_base_private_cflags_cc = [
+  "-fno-rtti",
+  "-std=c++17",
+  "-Wl,-ldl",
+  "-Wno-unused-command-line-argument",
+]
+if (is_debug) {
+  _base_private_cflags_cc += [ "-g" ]
+}
+
 config("base_private_config") {
-  cflags = [
-    "-ffunction-sections",
-    "-fdata-sections",
-    "-fno-exceptions",
-    "-fvisibility=hidden",
-    "-fvisibility-inlines-hidden",
-    "-fno-short-enums",
-    "-fno-stack-protector",
-    "-fno-strict-aliasing",
-    "-Wextra",
-    "-Wno-unused-parameter",
-  ]
+  cflags = _base_private_cflags + [ "-fno-exceptions" ]
   cflags_c = []
-  cflags_cc = [
-    "-fno-rtti",
-    "-std=c++17",
-    "-Wl,-ldl",
-    "-Wno-unused-command-line-argument",
-  ]
+  cflags_cc = _base_private_cflags_cc
   configs = []
-  if (is_debug) {
-    cflags_cc += [ "-g" ]
-  }
+
+  defines = []
+}
+
+# The same as base_private_config, with exceptions enabled. A lynx_base_source_set
+# opts in with enable_exceptions = true.
+config("base_private_config_with_exceptions") {
+  cflags = _base_private_cflags
+  cflags_c = []
+  cflags_cc = _base_private_cflags_cc
+  configs = []
 
   defines = []
 }
@@ -225,6 +254,7 @@ lynx_base_source_set("base_core") {
   ]
   public = base_core_public_headers
   public_deps = [
+    ":concurrent_task_handle",
     ":string_utils",
     ":time_utils",
     ":values",
@@ -390,6 +420,7 @@ if (enable_unittests) {
       "expected_unittest.cc",
       "flex_optional_unittest.cc",
       "fml/concurrent_message_loop_backend_test.cc",
+      "fml/concurrent_message_loop_waitable_test.cc",
       "fml/cpu_affinity_unittests.cc",
       "fml/hash_combine_unittests.cc",
       "fml/memory/ref_counted_unittest.cc",
