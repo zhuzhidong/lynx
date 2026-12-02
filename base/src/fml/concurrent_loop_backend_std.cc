@@ -7,7 +7,9 @@
 
 #include "base/src/fml/concurrent_loop_backend_std.h"
 
+#include <algorithm>
 #include <thread>
+#include <utility>
 
 #include "base/include/fml/fml_trace_event_def.h"
 #include "base/include/fml/platform/thread_config_setter.h"
