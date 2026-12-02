@@ -8,8 +8,8 @@
 #include <utility>
 
 #include "base/include/fml/concurrent_message_loop.h"
+#include "base/src/fml/concurrent_loop_backend_std.h"
 #include "build/build_config.h"
-
 #if defined(OS_HARMONY) && defined(FML_ENABLE_FFRT_CONCURRENT_LOOP_BACKEND)
 #include "base/src/fml/platform/harmony/concurrent_loop_backend_ffrt.h"
 #endif
@@ -31,15 +31,20 @@ void ConcurrentMessageLoop::SetFFRTBackendEnabled(bool enabled) {
 }
 
 std::unique_ptr<ConcurrentLoopBackend> CreateConcurrentLoopBackend(
-    const std::string& name_prefix, Thread::ThreadPriority priority,
-    size_t worker_count) {
+    const std::string& name_prefix,
+    const Thread::ThreadConfigSetter& thread_config_setter,
+    Thread::ThreadPriority priority, size_t worker_count,
+    bool allow_alternative) {
 #if defined(OS_HARMONY) && defined(FML_ENABLE_FFRT_CONCURRENT_LOOP_BACKEND)
-  if (FFRTBackendEnabled().load()) {
+  if (allow_alternative && FFRTBackendEnabled().load()) {
     return std::make_unique<ConcurrentLoopBackendFFRT>(name_prefix, priority,
                                                        worker_count);
   }
+#else
+  (void)allow_alternative;
 #endif
-  return nullptr;
+  return std::make_unique<ConcurrentLoopBackendStd>(
+      name_prefix, priority, worker_count, thread_config_setter);
 }
 
 }  // namespace fml

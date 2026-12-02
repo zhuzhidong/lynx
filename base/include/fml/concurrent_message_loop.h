@@ -9,12 +9,9 @@
 #define BASE_INCLUDE_FML_CONCURRENT_MESSAGE_LOOP_H_
 
 #include <atomic>
-#include <condition_variable>
-#include <cstdint>
+#include <cstddef>
 #include <memory>
-#include <queue>
 #include <string>
-#include <vector>
 
 #include "base/include/base_export.h"
 #include "base/include/closure.h"
@@ -106,22 +103,15 @@ class BASE_EXPORT ConcurrentMessageLoop
   ConcurrentMessageLoop(const std::string& name_prefix,
                         const Thread::ThreadConfigSetter& setter,
                         Thread::ThreadPriority priority, size_t worker_count,
-                        std::unique_ptr<ConcurrentLoopBackend> backend);
+                        bool allow_alternative_backend);
 
-  std::mutex notify_mutex_;
-  std::condition_variable notify_condition_;
-  std::vector<std::thread> workers_;
-  std::atomic<std::uint32_t> worker_count_ = 0;
-  std::mutex tasks_mutex_;
-  std::queue<base::closure> tasks_;
-  std::atomic<std::uint32_t> task_count_ = 0;
+  // Set by Terminate(). From then on a posted task runs on the calling thread
+  // instead of being handed to the backend, which has stopped.
   std::atomic_bool shutdown_ = false;
 
-  // The backend the loop forwards to, or nullptr when the loop runs tasks on
-  // its own std worker threads. Destroyed before the members above.
+  // What runs the tasks of this loop. Destroyed once the loop is destroyed,
+  // which stops its workers.
   std::unique_ptr<ConcurrentLoopBackend> backend_;
-
-  void WorkerMain(uint32_t index);
 };
 
 class ConcurrentTaskRunner : public BasicTaskRunner {

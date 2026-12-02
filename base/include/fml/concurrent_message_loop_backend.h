@@ -47,9 +47,14 @@ using ConcurrentLoopBackendFactory = std::unique_ptr<ConcurrentLoopBackend> (*)(
 
 // Creates the backend selected for a concurrent loop, or returns nullptr when
 // no backend other than the built-in std worker threads is selected.
+// Creates the backend for a concurrent loop: the backend selected for the
+// platform when |allow_alternative| is set and one is selected, and otherwise
+// one that runs tasks on std worker threads. Never returns nullptr.
 BASE_EXPORT std::unique_ptr<ConcurrentLoopBackend> CreateConcurrentLoopBackend(
-    const std::string& name_prefix, Thread::ThreadPriority priority,
-    size_t worker_count);
+    const std::string& name_prefix,
+    const Thread::ThreadConfigSetter& thread_config_setter,
+    Thread::ThreadPriority priority, size_t worker_count,
+    bool allow_alternative = true);
 
 }  // namespace fml
 }  // namespace lynx

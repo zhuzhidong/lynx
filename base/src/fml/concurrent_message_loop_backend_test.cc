@@ -241,9 +241,10 @@ TEST_F(ConcurrentMessageLoopBackendTest, BackendReceivesTheLoopArguments) {
   EXPECT_EQ(g_received_worker_count, worker_count);
 }
 
-TEST(ConcurrentMessageLoopWithoutBackendTest,
-     WorkerThreadsAreStartedWithoutBackend) {
-  // No backend factory is selected, so the loop runs on its own workers.
+TEST(ConcurrentMessageLoopStdBackendTest,
+     WorkerThreadsAreTheBackendWhenNothingElseIsSelected) {
+  // No backend factory is selected and, on a platform that selects no other
+  // backend, the loop runs on the std worker threads.
   std::atomic<int> setter_call_count{0};
   Thread::ThreadConfigSetter setter =
       [&setter_call_count](const Thread::ThreadConfig& /*config*/) {
@@ -267,6 +268,19 @@ TEST(ConcurrentMessageLoopWithoutBackendTest,
   EXPECT_EQ(loop.GetWorkerCount(), worker_count);
   EXPECT_TRUE(runs_on_worker_inside_task.load());
   EXPECT_FALSE(loop.RunsTasksOnCurrentThreadWorker());
+
+  TerminateRepeatedly(&loop);
+}
+
+TEST(ConcurrentMessageLoopStdBackendTest, BackendIsNeverNull) {
+  ConcurrentMessageLoop loop("always-a-backend", Thread::ThreadPriority::NORMAL,
+                             2);
+  EXPECT_NE(CreateConcurrentLoopBackend("always-a-backend",
+                                        Thread::SetCurrentThreadName,
+                                        Thread::ThreadPriority::NORMAL, 1),
+            nullptr);
+  EXPECT_FALSE(loop.RunsTasksOnCurrentThreadWorker());
+  EXPECT_EQ(loop.GetWorkerCount(), 2u);
 
   TerminateRepeatedly(&loop);
 }
