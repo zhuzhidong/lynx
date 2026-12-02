@@ -209,6 +209,18 @@ static size_t GetConcurrentLoopHighPriorityWorkerCount() {
   return std::clamp(count, min_count, max_count);
 }
 
+// The backend of a concurrent loop is chosen when the loop is created, so the
+// switch has to be read before the first process level concurrent loop is
+// created. Later changes to the switch do not take effect.
+void SelectConcurrentLoopBackend() {
+  static const bool selected = []() {
+    fml::ConcurrentMessageLoop::SetFFRTBackendEnabled(
+        tasm::LynxEnv::GetInstance().EnableFFRTConcurrentLoopBackend());
+    return true;
+  }();
+  (void)selected;
+}
+
 }  // namespace
 
 inline fml::RefPtr<fml::TaskRunner>& GetUIVSyncTaskRunner() {
@@ -470,6 +482,7 @@ bool TaskRunnerManufactor::IsOnConcurrentLoopWorker(ConcurrentTaskType type) {
 
 fml::ConcurrentMessageLoop& TaskRunnerManufactor::GetConcurrentLoop(
     ConcurrentTaskType type) {
+  SelectConcurrentLoopBackend();
   switch (type) {
     case ConcurrentTaskType::HIGH_PRIORITY: {
       static base::NoDestructor<fml::ConcurrentMessageLoop> high_priority_loop(

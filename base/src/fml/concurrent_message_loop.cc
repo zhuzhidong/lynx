@@ -33,16 +33,45 @@ thread_local ConcurrentMessageLoop* g_current_message_loop_worker = nullptr;
 static constexpr uint32_t kWorkerSleepMultipleMicroseconds = 340;
 static constexpr uint32_t kWorkerMaxIdleMicroseconds = 34000;
 
+// The backend selected for the loops created from now on, or nullptr when the
+// default selection applies. Only ever changed by tests, before the loop under
+// test is created.
+static std::atomic<ConcurrentLoopBackendFactory>& BackendFactoryForTesting() {
+  static std::atomic<ConcurrentLoopBackendFactory> factory{nullptr};
+  return factory;
+}
+
+static std::unique_ptr<ConcurrentLoopBackend> SelectBackend(
+    const std::string& name_prefix, Thread::ThreadPriority priority,
+    size_t worker_count) {
+  if (auto factory = BackendFactoryForTesting().load()) {
+    return factory(name_prefix, priority, worker_count);
+  }
+  return CreateConcurrentLoopBackend(name_prefix, priority, worker_count);
+}
+
+// Loops created by Create() always run on the std worker threads, whatever
+// backend is selected for the other loops.
+static Thread::ThreadConfigSetter WorkerThreadConfigSetter() {
+#if defined(OS_IOS) || defined(OS_ANDROID)
+  return PlatformThreadPriority::Setter;
+#else
+  return Thread::SetCurrentThreadName;
+#endif
+}
+
 std::shared_ptr<ConcurrentMessageLoop> ConcurrentMessageLoop::Create(
     size_t worker_count) {
   return std::shared_ptr<ConcurrentMessageLoop>{new ConcurrentMessageLoop(
-      "io.worker.", Thread::ThreadPriority::NORMAL, worker_count)};
+      "io.worker.", WorkerThreadConfigSetter(), Thread::ThreadPriority::NORMAL,
+      worker_count, nullptr)};
 }
 
 std::shared_ptr<ConcurrentMessageLoop> ConcurrentMessageLoop::Create(
     const Thread::ThreadConfigSetter& setter, size_t worker_count) {
   return std::shared_ptr<ConcurrentMessageLoop>{new ConcurrentMessageLoop(
-      "io.worker.", setter, Thread::ThreadPriority::NORMAL, worker_count)};
+      "io.worker.", setter, Thread::ThreadPriority::NORMAL, worker_count,
+      nullptr)};
 }
 
 ConcurrentMessageLoop::ConcurrentMessageLoop(const std::string& name_prefix,
@@ -59,7 +88,20 @@ ConcurrentMessageLoop::ConcurrentMessageLoop(const std::string& name_prefix,
 
 ConcurrentMessageLoop::ConcurrentMessageLoop(
     const std::string& name_prefix, const Thread::ThreadConfigSetter& setter,
-    Thread::ThreadPriority priority, size_t worker_count) {
+    Thread::ThreadPriority priority, size_t worker_count)
+    : ConcurrentMessageLoop(
+          name_prefix, setter, priority, worker_count,
+          SelectBackend(name_prefix, priority, worker_count)) {}
+
+ConcurrentMessageLoop::ConcurrentMessageLoop(
+    const std::string& name_prefix, const Thread::ThreadConfigSetter& setter,
+    Thread::ThreadPriority priority, size_t worker_count,
+    std::unique_ptr<ConcurrentLoopBackend> backend)
+    : backend_(std::move(backend)) {
+  if (backend_) {
+    return;
+  }
+
   uint32_t max_worker_count =
       std::max<uint32_t>(static_cast<uint32_t>(worker_count), 1u);
   worker_count_.store(max_worker_count);
@@ -84,10 +126,18 @@ ConcurrentMessageLoop::~ConcurrentMessageLoop() {
 }
 
 bool ConcurrentMessageLoop::RunsTasksOnCurrentThreadWorker() const {
+  if (backend_) {
+    return backend_->RunsTasksOnCurrentThreadWorker();
+  }
   return g_current_message_loop_worker == this;
 }
 
-size_t ConcurrentMessageLoop::GetWorkerCount() const { return workers_.size(); }
+size_t ConcurrentMessageLoop::GetWorkerCount() const {
+  if (backend_) {
+    return backend_->GetWorkerCount();
+  }
+  return workers_.size();
+}
 
 void ConcurrentMessageLoop::PostTask(base::closure task) {
   if (!task) {
@@ -101,6 +151,11 @@ void ConcurrentMessageLoop::PostTask(base::closure task) {
     //        "Tried to post a task to shutdown concurrent message "
     //        "loop. The task will be executed on the callers thread.");
     task();
+    return;
+  }
+
+  if (backend_) {
+    backend_->PostTask(std::move(task));
     return;
   }
 
@@ -189,6 +244,14 @@ std::shared_ptr<ConcurrentTaskRunner> ConcurrentMessageLoop::GetTaskRunner() {
 void ConcurrentMessageLoop::Terminate() {
   shutdown_ = true;
   notify_condition_.notify_all();
+  if (backend_) {
+    backend_->Terminate();
+  }
+}
+
+void ConcurrentMessageLoop::SetBackendFactoryForTesting(
+    ConcurrentLoopBackendFactory factory) {
+  BackendFactoryForTesting().store(factory);
 }
 
 ConcurrentTaskRunner::ConcurrentTaskRunner(

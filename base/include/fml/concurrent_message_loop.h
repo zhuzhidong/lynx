@@ -18,6 +18,7 @@
 
 #include "base/include/base_export.h"
 #include "base/include/closure.h"
+#include "base/include/fml/concurrent_message_loop_backend.h"
 #include "base/include/fml/thread.h"
 
 namespace lynx {
@@ -57,7 +58,23 @@ class BASE_EXPORT ConcurrentMessageLoop
 
   void Terminate();
 
+  // Selects whether the concurrent loops created from now on run their tasks
+  // on the FFRT backend instead of the std worker threads. It only takes
+  // effect where the FFRT backend is compiled in, which is HarmonyOS only;
+  // elsewhere it does nothing. The value is read when a loop is created, so
+  // it must be set before the first concurrent loop is created.
+  static void SetFFRTBackendEnabled(bool enabled);
+
+  // Replaces the backend selected for the concurrent loops created from now
+  // on. Pass nullptr to restore the default selection. For testing only.
+  static void SetBackendFactoryForTesting(ConcurrentLoopBackendFactory factory);
+
  private:
+  ConcurrentMessageLoop(const std::string& name_prefix,
+                        const Thread::ThreadConfigSetter& setter,
+                        Thread::ThreadPriority priority, size_t worker_count,
+                        std::unique_ptr<ConcurrentLoopBackend> backend);
+
   std::mutex notify_mutex_;
   std::condition_variable notify_condition_;
   std::vector<std::thread> workers_;
@@ -66,6 +83,10 @@ class BASE_EXPORT ConcurrentMessageLoop
   std::queue<base::closure> tasks_;
   std::atomic<std::uint32_t> task_count_ = 0;
   std::atomic_bool shutdown_ = false;
+
+  // The backend the loop forwards to, or nullptr when the loop runs tasks on
+  // its own std worker threads. Destroyed before the members above.
+  std::unique_ptr<ConcurrentLoopBackend> backend_;
 
   void WorkerMain(uint32_t index);
 };
