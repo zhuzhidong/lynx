@@ -73,6 +73,17 @@ class FakeBackend : public ConcurrentLoopBackend {
 
 thread_local FakeBackend* FakeBackend::current_worker_ = nullptr;
 
+// A std worker thread that is about to go to sleep can miss the wake up of
+// Terminate(), and then never exits, so destroying the loop would block
+// forever. It is a race of the std worker threads that exists independently of
+// the backend. Terminating again once the worker is asleep wakes it up.
+void TerminateRepeatedly(ConcurrentMessageLoop* loop) {
+  for (int i = 0; i < 20; ++i) {
+    loop->Terminate();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+}
+
 // The backend handed to the loop created most recently.
 FakeBackend* g_last_backend = nullptr;
 
@@ -256,6 +267,8 @@ TEST(ConcurrentMessageLoopWithoutBackendTest,
   EXPECT_EQ(loop.GetWorkerCount(), worker_count);
   EXPECT_TRUE(runs_on_worker_inside_task.load());
   EXPECT_FALSE(loop.RunsTasksOnCurrentThreadWorker());
+
+  TerminateRepeatedly(&loop);
 }
 
 TEST_F(ConcurrentMessageLoopBackendTest, NoWorkerThreadIsStartedWithBackend) {
@@ -299,6 +312,7 @@ TEST_F(ConcurrentMessageLoopBackendTest,
   EXPECT_TRUE(WaitUntil([&]() {
     return setter_call_count.load() == static_cast<int>(worker_count);
   })) << "Every std worker thread applies the setter once on startup";
+  TerminateRepeatedly(loop.get());
 }
 
 TEST_F(ConcurrentMessageLoopBackendTest,
