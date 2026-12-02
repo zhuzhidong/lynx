@@ -10,11 +10,13 @@
 #include <utility>
 
 #include "core/renderer/starlight/layout/layout_object.h"
+#include "core/renderer/starlight/layout/parallel_measure.h"
 #include "core/renderer/starlight/layout/position_layout_utils.h"
 #include "core/renderer/starlight/layout/property_resolving_utils.h"
 
 namespace lynx {
 namespace starlight {
+
 using namespace logic_direction_utils;  // NOLINT
 
 GridLayoutAlgorithm::GridLayoutAlgorithm(LayoutObject* container)
@@ -818,10 +820,29 @@ void GridLayoutAlgorithm::InitTrackSize(Dimension dimension,
 
 void GridLayoutAlgorithm::CalcInlineAxisSizeContributions(
     MeasureItemCache& item_size_infos) {
-  const auto& PreCalcTrackSize = [this](GridItemInfo& item_info, Dimension dis,
-                                        Constraints& constraints) {
-    const size_t start = item_info.StartLine(dis);
-    const size_t end = item_info.EndLine(dis);
+  // measure for size contributions. Every item writes its own entry of the
+  // cache and only reads track definitions, so the items can be measured in
+  // parallel once the cache has its final size.
+  const bool measure_in_parallel =
+      IsParallelMeasureAvailable(grid_item_infos_.size()) &&
+      MeasureGridItemsInParallel(item_size_infos, false);
+  if (!measure_in_parallel) {
+    for (size_t idx = 0; idx < grid_item_infos_.size(); ++idx) {
+      item_size_infos.emplace_back();
+      CalcInlineAxisSizeContribution(item_size_infos, idx);
+    }
+  }
+}
+
+void GridLayoutAlgorithm::CalcInlineAxisSizeContribution(
+    MeasureItemCache& item_size_infos, size_t idx) {
+  GridItemInfo& item_info = grid_item_infos_[idx];
+  auto* child = item_info.Item();
+  Constraints constraints;
+  const auto& PreCalcTrackSize = [this](GridItemInfo& info, Dimension dis,
+                                        Constraints& cons) {
+    const size_t start = info.StartLine(dis);
+    const size_t end = info.EndLine(dis);
 
     LayoutUnit size = LayoutUnit(0);
     bool only_cross_fixed_tracks = true;
@@ -841,76 +862,120 @@ void GridLayoutAlgorithm::CalcInlineAxisSizeContributions(
         // traverse all tracks the item crossing to make sure whether crossing
         // flexible track.
         if (MaxTrackSizingFunction(dis)[idx - 1].IsFr()) {
-          item_info.SetIsCrossFlexibleTrack(dis);
+          info.SetIsCrossFlexibleTrack(dis);
         }
       }
     }
 
     if (start != end && size.IsDefinite() && only_cross_fixed_tracks) {
-      constraints[dis] = OneSideConstraint::Definite(size.ToFloat());
+      cons[dis] = OneSideConstraint::Definite(size.ToFloat());
     }
   };
-
-  // measure for size contributions
-  for (auto& item_info : grid_item_infos_) {
-    auto* child = item_info.Item();
-    Constraints constraints;
-    if (!container_->GetLayoutConfigs().IsGridPreLayoutQuirksMode()) {
-      PreCalcTrackSize(item_info, InlineAxis(), constraints);
-      PreCalcTrackSize(item_info, BlockAxis(), constraints);
-    }
-
-    // TODO(yuanzhiwen): If both the grid container and all tracks have definite
-    // sizes, also apply align-content to find the final effective size of any
-    // gaps spanned by such items; otherwise ignore the effects of track
-    // alignment in this estimation.
-
-    const auto layout_size =
-        container_->IsComposeLayout()
-            ? MeasureComposeGridItem(*child, constraints, false)
-            : child->UpdateMeasure(property_utils::GenerateDefaultConstraints(
-                                       *child, constraints),
-                                   false);
-
-    child->GetBoxInfo()->UpdateBoxData(constraints, *child,
-                                       child->GetLayoutConfigs());
-    auto& entry = item_size_infos.emplace_back();
-    entry.item_info = &item_info;
-    entry.SetMaxContentBorderSize(InlineAxis(), layout_size.width_);
-    entry.SetMinContentBorderSize(InlineAxis(), 0.f);
-    if (container_->GetLayoutConfigs().IsGridNewQuirksMode()) {
-      // To maintain compatibility with previous logic, we still calculate the
-      // size contribution on block direction here.
-      entry.SetMaxContentBorderSize(BlockAxis(), layout_size.height_);
-      entry.SetMinContentBorderSize(BlockAxis(), 0.f);
-    }
+  if (!container_->GetLayoutConfigs().IsGridPreLayoutQuirksMode()) {
+    PreCalcTrackSize(item_info, InlineAxis(), constraints);
+    PreCalcTrackSize(item_info, BlockAxis(), constraints);
   }
+
+  // TODO(yuanzhiwen): If both the grid container and all tracks have definite
+  // sizes, also apply align-content to find the final effective size of any
+  // gaps spanned by such items; otherwise ignore the effects of track
+  // alignment in this estimation.
+
+  const auto layout_size =
+      container_->IsComposeLayout()
+          ? MeasureComposeGridItem(*child, constraints, false)
+          : child->UpdateMeasure(
+                property_utils::GenerateDefaultConstraints(*child, constraints),
+                false);
+
+  child->GetBoxInfo()->UpdateBoxData(constraints, *child,
+                                     child->GetLayoutConfigs());
+  auto& entry = item_size_infos[idx];
+  entry.item_info = &item_info;
+  entry.SetMaxContentBorderSize(InlineAxis(), layout_size.width_);
+  entry.SetMinContentBorderSize(InlineAxis(), 0.f);
+  if (container_->GetLayoutConfigs().IsGridNewQuirksMode()) {
+    // To maintain compatibility with previous logic, we still calculate the
+    // size contribution on block direction here.
+    entry.SetMaxContentBorderSize(BlockAxis(), layout_size.height_);
+    entry.SetMinContentBorderSize(BlockAxis(), 0.f);
+  }
+}
+
+bool GridLayoutAlgorithm::MeasureGridItemsInParallel(
+    MeasureItemCache& item_size_infos, bool block_axis_pass) {
+  // The inline pass fills the cache, so the cache has to have its final size
+  // before the items write into it at the same time. The block pass finds it
+  // filled already.
+  if (!block_axis_pass) {
+    item_size_infos.resize(grid_item_infos_.size());
+  }
+  ItemMeasureContext context{this, &item_size_infos};
+  const bool measured = ParallelMeasureIndices(
+      grid_item_infos_.size(), kParallelMeasureThreshold,
+      block_axis_pass ? &GridLayoutAlgorithm::BlockContributionThunk
+                      : &GridLayoutAlgorithm::InlineContributionThunk,
+      &context);
+  if (!measured && !block_axis_pass) {
+    // The caller appends the entries itself.
+    item_size_infos.clear();
+  }
+  return measured;
+}
+
+// static
+void GridLayoutAlgorithm::InlineContributionThunk(void* raw_context,
+                                                  size_t idx) {
+  const auto* context =
+      static_cast<GridLayoutAlgorithm::ItemMeasureContext*>(raw_context);
+  context->algorithm->CalcInlineAxisSizeContribution(*context->item_size_infos,
+                                                     idx);
+}
+
+// static
+void GridLayoutAlgorithm::BlockContributionThunk(void* raw_context,
+                                                 size_t idx) {
+  const auto* context =
+      static_cast<GridLayoutAlgorithm::ItemMeasureContext*>(raw_context);
+  context->algorithm->CalcBlockAxisSizeContribution(*context->item_size_infos,
+                                                    idx);
 }
 
 void GridLayoutAlgorithm::CalcBlockAxisSizeContributions(
     MeasureItemCache& item_size_infos) {
   if (!container_->GetLayoutConfigs().IsGridNewQuirksMode()) {
-    for (auto& item_size : item_size_infos) {
-      const GridItemInfo& item_info = *item_size.item_info;
-      LayoutObject* const child = item_info.Item();
-      Constraints constraints;
-      // To find the inline-axis available space for any items whose block-axis
-      // size contributions require it, use the grid column sizes calculated in
-      // the previous step. If the grid container's inline size is definite,
-      // also apply justify-content to account for the effective column gap
-      // sizes.
-      constraints[InlineAxis()] = OneSideConstraint::Definite(
-          item_info.ContainingBlock()[InlineAxis()].Size());
-      const auto layout_size =
-          container_->IsComposeLayout()
-              ? MeasureComposeGridItem(*child, constraints, false)
-              : child->UpdateMeasure(property_utils::GenerateDefaultConstraints(
-                                         *child, constraints),
-                                     false);
-      item_size.SetMaxContentBorderSize(BlockAxis(), layout_size.height_);
-      item_size.SetMinContentBorderSize(BlockAxis(), 0.f);
+    // Every entry only reads the inline track sizes of the previous step and
+    // writes its own block size contribution.
+    if (!IsParallelMeasureAvailable(item_size_infos.size()) ||
+        !MeasureGridItemsInParallel(item_size_infos, true)) {
+      for (size_t idx = 0; idx < item_size_infos.size(); ++idx) {
+        CalcBlockAxisSizeContribution(item_size_infos, idx);
+      }
     }
   }
+}
+
+void GridLayoutAlgorithm::CalcBlockAxisSizeContribution(
+    MeasureItemCache& item_size_infos, size_t idx) {
+  auto& item_size = item_size_infos[idx];
+  const GridItemInfo& item_info = *item_size.item_info;
+  LayoutObject* const child = item_info.Item();
+  Constraints constraints;
+  // To find the inline-axis available space for any items whose block-axis
+  // size contributions require it, use the grid column sizes calculated in
+  // the previous step. If the grid container's inline size is definite,
+  // also apply justify-content to account for the effective column gap
+  // sizes.
+  constraints[InlineAxis()] = OneSideConstraint::Definite(
+      item_info.ContainingBlock()[InlineAxis()].Size());
+  const auto layout_size =
+      container_->IsComposeLayout()
+          ? MeasureComposeGridItem(*child, constraints, false)
+          : child->UpdateMeasure(
+                property_utils::GenerateDefaultConstraints(*child, constraints),
+                false);
+  item_size.SetMaxContentBorderSize(BlockAxis(), layout_size.height_);
+  item_size.SetMinContentBorderSize(BlockAxis(), 0.f);
 }
 
 void GridLayoutAlgorithm::MaximizeTracks(
@@ -2059,46 +2124,63 @@ void GridLayoutAlgorithm::UpdateContainerSize(Dimension dimension,
 }
 
 void GridLayoutAlgorithm::MeasureGridItems() {
-  for (const GridItemInfo& item_info : grid_item_infos_) {
-    auto* child = item_info.Item();
-    const Constraints& container_constraints = item_info.ContainingBlock();
-    if (container_->IsComposeLayout()) {
-      MeasureComposeGridItem(*child, container_constraints, true);
-    } else {
-      auto* child_style = child->GetCSSStyle();
-      auto child_constraints = property_utils::GenerateDefaultConstraints(
-          *child, container_constraints);
-
-      if (IsSLAtMostMode(child_constraints[BlockAxis()].Mode()) &&
-          ((child_style->GetAlignSelf() == FlexAlignType::kAuto &&
-            container_style_->GetAlignItems() == FlexAlignType::kStretch) ||
-           (child_style->GetAlignSelf() == FlexAlignType::kStretch))) {
-        if (!GetMargin(child_style, BlockFront()).IsAuto() &&
-            !GetMargin(child_style, BlockBack()).IsAuto()) {
-          child_constraints[BlockAxis()] = OneSideConstraint::Definite(
-              child_constraints[BlockAxis()].Size());
-        }
-      }
-
-      if (IsSLAtMostMode(child_constraints[InlineAxis()].Mode()) &&
-          ((child_style->GetJustifySelfType() == JustifyType::kAuto &&
-            container_style_->GetJustifyItemsType() == JustifyType::kStretch) ||
-           (child_style->GetJustifySelfType() == JustifyType::kStretch))) {
-        if (!GetMargin(child_style, InlineFront()).IsAuto() &&
-            !GetMargin(child_style, InlineBack()).IsAuto()) {
-          child_constraints[InlineAxis()] = OneSideConstraint::Definite(
-              child_constraints[InlineAxis()].Size());
-        }
-      }
-
-      child->UpdateMeasure(child_constraints, true);
+  // Every item is measured against its own containing block, which is known
+  // by now, so the items can be measured in parallel.
+  if (!IsParallelMeasureAvailable(grid_item_infos_.size()) ||
+      !ParallelMeasureIndices(grid_item_infos_.size(),
+                              kParallelMeasureThreshold,
+                              &GridLayoutAlgorithm::FinalMeasureThunk, this)) {
+    for (size_t idx = 0; idx < grid_item_infos_.size(); ++idx) {
+      MeasureGridItem(idx);
     }
-    //  resolve margin auto
-    ResolveAutoMargins(child, container_constraints[InlineAxis()].Size(),
-                       InlineAxis());
-    ResolveAutoMargins(child, container_constraints[BlockAxis()].Size(),
-                       BlockAxis());
   }
+}
+
+// static
+void GridLayoutAlgorithm::FinalMeasureThunk(void* context, size_t idx) {
+  static_cast<GridLayoutAlgorithm*>(context)->MeasureGridItem(idx);
+}
+
+void GridLayoutAlgorithm::MeasureGridItem(size_t idx) {
+  const GridItemInfo& item_info = grid_item_infos_[idx];
+  auto* child = item_info.Item();
+  const Constraints& container_constraints = item_info.ContainingBlock();
+  if (container_->IsComposeLayout()) {
+    MeasureComposeGridItem(*child, container_constraints, true);
+  } else {
+    auto* child_style = child->GetCSSStyle();
+    auto child_constraints = property_utils::GenerateDefaultConstraints(
+        *child, container_constraints);
+
+    if (IsSLAtMostMode(child_constraints[BlockAxis()].Mode()) &&
+        ((child_style->GetAlignSelf() == FlexAlignType::kAuto &&
+          container_style_->GetAlignItems() == FlexAlignType::kStretch) ||
+         (child_style->GetAlignSelf() == FlexAlignType::kStretch))) {
+      if (!GetMargin(child_style, BlockFront()).IsAuto() &&
+          !GetMargin(child_style, BlockBack()).IsAuto()) {
+        child_constraints[BlockAxis()] =
+            OneSideConstraint::Definite(child_constraints[BlockAxis()].Size());
+      }
+    }
+
+    if (IsSLAtMostMode(child_constraints[InlineAxis()].Mode()) &&
+        ((child_style->GetJustifySelfType() == JustifyType::kAuto &&
+          container_style_->GetJustifyItemsType() == JustifyType::kStretch) ||
+         (child_style->GetJustifySelfType() == JustifyType::kStretch))) {
+      if (!GetMargin(child_style, InlineFront()).IsAuto() &&
+          !GetMargin(child_style, InlineBack()).IsAuto()) {
+        child_constraints[InlineAxis()] =
+            OneSideConstraint::Definite(child_constraints[InlineAxis()].Size());
+      }
+    }
+
+    child->UpdateMeasure(child_constraints, true);
+  }
+  //  resolve margin auto
+  ResolveAutoMargins(child, container_constraints[InlineAxis()].Size(),
+                     InlineAxis());
+  ResolveAutoMargins(child, container_constraints[BlockAxis()].Size(),
+                     BlockAxis());
 }
 
 FloatSize GridLayoutAlgorithm::MeasureComposeGridItem(

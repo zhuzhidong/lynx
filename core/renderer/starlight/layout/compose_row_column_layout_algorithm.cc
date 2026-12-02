@@ -9,9 +9,20 @@
 
 #include "core/renderer/starlight/layout/layout_object.h"
 #include "core/renderer/starlight/layout/logic_direction_utils.h"
+#include "core/renderer/starlight/layout/parallel_measure.h"
 
 namespace lynx {
 namespace starlight {
+
+namespace {
+// What the parallel child measurement needs: the algorithm and the
+// constraints shared by every child.
+struct ChildMeasureContext {
+  ComposeRowColumnLayoutAlgorithm* algorithm;
+  float main_max;
+  float cross_max;
+};
+}  // namespace
 
 using logic_direction_utils::SizeDimension;
 
@@ -67,6 +78,30 @@ void ComposeRowColumnLayoutAlgorithm::SetContainerBaseline() {
   container_->SetBaseline(baseline);
 }
 
+bool ComposeRowColumnLayoutAlgorithm::HasWeightedChild() const {
+  for (const auto* item : inflow_items_) {
+    if (item->GetCSSStyle()->GetLinearWeight() > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool ComposeRowColumnLayoutAlgorithm::MeasureChildrenInParallel(
+    float main_max, float cross_max) {
+  ChildMeasureContext context{this, main_max, cross_max};
+  return ParallelMeasureIndices(children_.size(), kParallelMeasureThreshold,
+                                &MeasureChildThunk, &context);
+}
+
+// static
+void ComposeRowColumnLayoutAlgorithm::MeasureChildThunk(void* raw_context,
+                                                        size_t idx) {
+  const auto* context = static_cast<ChildMeasureContext*>(raw_context);
+  context->algorithm->MeasureChild(idx, 0, context->main_max,
+                                   context->cross_max);
+}
+
 void ComposeRowColumnLayoutAlgorithm::MeasureChild(size_t index, float main_min,
                                                    float main_max,
                                                    float cross_max) {
@@ -100,17 +135,32 @@ FloatSize ComposeRowColumnLayoutAlgorithm::MeasureChildren() {
 
   // RowColumnMeasurePolicy.measure: nonweighted children consume the remaining
   // maximum in source order. A weighted child is not measured in this pass.
-  for (size_t i = 0; i < children_.size(); ++i) {
-    const float weight = inflow_items_[i]->GetCSSStyle()->GetLinearWeight();
-    if (weight > 0) {
-      total_weight += weight;
-      ++weighted_count;
-    } else {
-      const float remaining = main_max - fixed_space;
-      MeasureChild(i, 0, std::max(0.f, remaining), cross_max);
-      const float size = SizeDimension(children_[i].size, MainAxis());
-      last_spacing = std::min(spacing_, std::max(0.f, remaining - size));
-      fixed_space += size + last_spacing;
+  //
+  // With an unbounded main axis the remaining maximum does not depend on the
+  // children measured before, and spacing_ follows every child, so without a
+  // weighted child the children can be measured in parallel.
+  const bool measure_in_parallel =
+      IsParallelMeasureAvailable(children_.size()) &&
+      !std::isfinite(main_max) && !HasWeightedChild() &&
+      MeasureChildrenInParallel(main_max, cross_max);
+  if (measure_in_parallel) {
+    for (size_t i = 0; i < children_.size(); ++i) {
+      fixed_space += SizeDimension(children_[i].size, MainAxis()) + spacing_;
+    }
+    last_spacing = spacing_;
+  } else {
+    for (size_t i = 0; i < children_.size(); ++i) {
+      const float weight = inflow_items_[i]->GetCSSStyle()->GetLinearWeight();
+      if (weight > 0) {
+        total_weight += weight;
+        ++weighted_count;
+      } else {
+        const float remaining = main_max - fixed_space;
+        MeasureChild(i, 0, std::max(0.f, remaining), cross_max);
+        const float size = SizeDimension(children_[i].size, MainAxis());
+        last_spacing = std::min(spacing_, std::max(0.f, remaining - size));
+        fixed_space += size + last_spacing;
+      }
     }
   }
 

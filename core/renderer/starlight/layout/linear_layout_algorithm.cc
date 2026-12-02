@@ -15,10 +15,20 @@
 #include "core/renderer/starlight/layout/elastic_layout_utils.h"
 #include "core/renderer/starlight/layout/layout_object.h"
 #include "core/renderer/starlight/layout/logic_direction_utils.h"
+#include "core/renderer/starlight/layout/parallel_measure.h"
 #include "core/renderer/starlight/layout/property_resolving_utils.h"
 
 namespace lynx {
 namespace starlight {
+
+namespace {
+// What the parallel child measurement needs: the algorithm and the array it
+// fills in.
+struct ChildMeasureContext {
+  LinearLayoutAlgorithm* algorithm;
+  InlineFloatArray* bases;
+};
+}  // namespace
 
 LinearLayoutAlgorithm::LinearLayoutAlgorithm(LayoutObject* container)
     : LayoutAlgorithm(container),
@@ -55,13 +65,20 @@ void LinearLayoutAlgorithm::DetermineItemSize() {
   const size_t item_size = inflow_items_.size();
   InlineFloatArray bases(item_size, 0.f);
 
-  for (size_t idx = 0; idx < item_size; ++idx) {
-    if (base::FloatsLargerOrEqual(
-            0.0f, inflow_items_[idx]->GetCSSStyle()->GetLinearWeight()) ||
-        !weight_enabled ||
-        !IsSLDefiniteMode(container_constraints_[kMainAxis].Mode())) {
-      UpdateChildSize(idx);
-      bases[idx] = main_size_[idx];
+  // Without a weighted child every child is measured here on its own, so the
+  // children can be measured in parallel. A weighted child is measured again
+  // by LayoutWeightedChildren once its siblings are known, which rules that
+  // out.
+  if (!IsParallelMeasureAvailable(item_size) || HasWeightedChild() ||
+      !MeasureChildrenInParallel(bases)) {
+    for (size_t idx = 0; idx < item_size; ++idx) {
+      if (base::FloatsLargerOrEqual(
+              0.0f, inflow_items_[idx]->GetCSSStyle()->GetLinearWeight()) ||
+          !weight_enabled ||
+          !IsSLDefiniteMode(container_constraints_[kMainAxis].Mode())) {
+        UpdateChildSize(idx);
+        bases[idx] = main_size_[idx];
+      }
     }
   }
   if (IsSLDefiniteMode(container_constraints_[kMainAxis].Mode()) &&
@@ -193,6 +210,29 @@ void LinearLayoutAlgorithm::UpdateChildSizeInternal(
 
   main_size_[idx] = is_row ? result.width_ : result.height_;
   cross_size_[idx] = is_row ? result.height_ : result.width_;
+}
+
+bool LinearLayoutAlgorithm::HasWeightedChild() const {
+  for (const auto* item : inflow_items_) {
+    if (item->GetCSSStyle()->GetLinearWeight() > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool LinearLayoutAlgorithm::MeasureChildrenInParallel(InlineFloatArray& bases) {
+  ChildMeasureContext context{this, &bases};
+  return ParallelMeasureIndices(inflow_items_.size(), kParallelMeasureThreshold,
+                                &LinearLayoutAlgorithm::MeasureChildThunk,
+                                &context);
+}
+
+// static
+void LinearLayoutAlgorithm::MeasureChildThunk(void* raw_context, size_t idx) {
+  auto* context = static_cast<ChildMeasureContext*>(raw_context);
+  context->algorithm->UpdateChildSize(idx);
+  (*context->bases)[idx] = context->algorithm->main_size_[idx];
 }
 
 /*

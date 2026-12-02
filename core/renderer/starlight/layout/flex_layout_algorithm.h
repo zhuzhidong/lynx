@@ -37,6 +37,11 @@ class FlexLayoutAlgorithm : public LayoutAlgorithm {
   float DetermineFlexBaseSizeAndHypotheticalMainSize();
   float ChildCalculateFlexBasis(int32_t idx);
 
+  // Measures the flex base sizes in parallel. Returns false when they were
+  // not measured and the serial loop has to run.
+  bool MeasureFlexBasesInParallel();
+  static void FlexBasisThunk(void* context, size_t idx);
+
   // Algorithm-4 Calculate the main size of the flex container and collect flex
   // items into flex lines
   float CalculateFlexContainerMainSize(float total_hypothetical_main_size);

@@ -16,6 +16,7 @@
 #include "core/renderer/starlight/layout/flex_info.h"
 #include "core/renderer/starlight/layout/layout_object.h"
 #include "core/renderer/starlight/layout/logic_direction_utils.h"
+#include "core/renderer/starlight/layout/parallel_measure.h"
 #include "core/renderer/starlight/layout/position_layout_utils.h"
 #include "core/renderer/starlight/layout/property_resolving_utils.h"
 
@@ -85,12 +86,19 @@ void FlexLayoutAlgorithm::AlignInFlowItems() {
  * Determine the flex base size and hypothetical main size of each item:*/
 float FlexLayoutAlgorithm::DetermineFlexBaseSizeAndHypotheticalMainSize() {
   auto& base_size = flex_info_.flex_base_size_;
-  for (size_t idx = 0; idx < inflow_items_.size(); ++idx) {
-    LayoutObject* item = inflow_items_[idx];
-    if (base::FloatsEqual(base_size[idx], 0.0f)) {
-      base_size[idx] = ChildCalculateFlexBasis(static_cast<int32_t>(idx));
+  // Every item writes its own flex base size and reads nothing that the other
+  // items write, so the base sizes can be measured in parallel. The grow and
+  // shrink flags are read after that, in their own scan.
+  if (!IsParallelMeasureAvailable(inflow_items_.size()) ||
+      !MeasureFlexBasesInParallel()) {
+    for (size_t idx = 0; idx < inflow_items_.size(); ++idx) {
+      if (base::FloatsEqual(base_size[idx], 0.0f)) {
+        base_size[idx] = ChildCalculateFlexBasis(static_cast<int32_t>(idx));
+      }
     }
+  }
 
+  for (LayoutObject* item : inflow_items_) {
     if (item->GetCSSStyle()->GetFlexGrow() != 0)
       flex_info_.has_item_flex_grow_ = 1;
     if (item->GetCSSStyle()->GetFlexShrink() != 0)
@@ -108,6 +116,20 @@ float FlexLayoutAlgorithm::DetermineFlexBaseSizeAndHypotheticalMainSize() {
         flex_info_.main_gap_size_ * (inflow_items_.size() - 1);
   }
   return total_hypothetical_size;
+}
+
+bool FlexLayoutAlgorithm::MeasureFlexBasesInParallel() {
+  return ParallelMeasureIndices(inflow_items_.size(), kParallelMeasureThreshold,
+                                &FlexLayoutAlgorithm::FlexBasisThunk, this);
+}
+
+// static
+void FlexLayoutAlgorithm::FlexBasisThunk(void* context, size_t idx) {
+  auto* self = static_cast<FlexLayoutAlgorithm*>(context);
+  auto& base_size = self->flex_info_.flex_base_size_;
+  if (base::FloatsEqual(base_size[idx], 0.0f)) {
+    base_size[idx] = self->ChildCalculateFlexBasis(static_cast<int32_t>(idx));
+  }
 }
 
 float FlexLayoutAlgorithm::ChildCalculateFlexBasis(int32_t idx) {

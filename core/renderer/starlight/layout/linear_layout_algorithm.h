@@ -42,6 +42,14 @@ class LinearLayoutAlgorithm : public LayoutAlgorithm {
 
   void LayoutWeightedChildren(const InlineFloatArray& base_sizes);
 
+  bool HasWeightedChild() const;
+
+  // Measures every child in parallel and collects their base sizes. Only
+  // valid when no child has a linear weight. Returns false when the children
+  // were not measured and the serial loop has to run.
+  bool MeasureChildrenInParallel(InlineFloatArray& bases);
+  static void MeasureChildThunk(void* context, size_t idx);
+
   void InitializeAlgorithmEnv() override;
 
   virtual void UpdateContainerSize();

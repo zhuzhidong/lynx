@@ -480,6 +480,7 @@ bool TaskRunnerManufactor::IsOnConcurrentLoopWorker(ConcurrentTaskType type) {
   return GetConcurrentLoop(type).RunsTasksOnCurrentThreadWorker();
 }
 
+// static
 fml::ConcurrentMessageLoop& TaskRunnerManufactor::GetConcurrentLoop(
     ConcurrentTaskType type) {
   SelectConcurrentLoopBackend();

@@ -623,6 +623,10 @@ bool LynxEnv::EnableFFRTConcurrentLoopBackend() {
   return GetBoolEnv(Key::ENABLE_FFRT_CONCURRENT_LOOP_BACKEND, true);
 }
 
+bool LynxEnv::EnableStarlightParallelMeasure() {
+  return GetBoolEnv(Key::ENABLE_STARLIGHT_PARALLEL_MEASURE, true);
+}
+
 bool LynxEnv::EnableHarmonyDrawBehind() {
   return GetBoolEnv(Key::ENABLE_HARMONY_DRAW_BEHIND, true);
 }

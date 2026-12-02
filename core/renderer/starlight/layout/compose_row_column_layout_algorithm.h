@@ -40,6 +40,15 @@ class ComposeRowColumnLayoutAlgorithm final : public LayoutAlgorithm {
   FlexAlignType CrossAlignment(const LayoutObject& child) const;
   float CrossPosition(size_t index) const;
 
+  bool HasWeightedChild() const;
+
+  // Measures every child in parallel against (0, main_max, cross_max). Only
+  // valid when no child has a linear weight and the main axis is unbounded.
+  // Returns false when the children were not measured and the serial loop has
+  // to run.
+  bool MeasureChildrenInParallel(float main_max, float cross_max);
+  static void MeasureChildThunk(void* context, size_t idx);
+
   base::Vector<Child> children_;
   float spacing_ = 0;
   float main_layout_size_ = 0;

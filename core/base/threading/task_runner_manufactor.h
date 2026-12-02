@@ -103,6 +103,11 @@ class TaskRunnerManufactor {
   // the concurrent message loop of the specified priority type.
   static bool IsOnConcurrentLoopWorker(ConcurrentTaskType type);
 
+  // Returns the process level concurrent loop of the specified priority type.
+  // It is not owned by a shared_ptr, so GetTaskRunner() must not be used on
+  // it: post tasks on the loop itself.
+  static fml::ConcurrentMessageLoop& GetConcurrentLoop(ConcurrentTaskType type);
+
  private:
   void StartUIThread(bool enable_vsync_aligned_msg_loop);
 
@@ -114,8 +119,6 @@ class TaskRunnerManufactor {
 
   void CreateTASMRunner(fml::RefPtr<fml::MessageLoopImpl> loop,
                         bool enable_vsync_aligned_msg_loop);
-
-  static fml::ConcurrentMessageLoop& GetConcurrentLoop(ConcurrentTaskType type);
 
   fml::RefPtr<fml::TaskRunner> tasm_task_runner_;
   fml::RefPtr<fml::TaskRunner> layout_task_runner_;

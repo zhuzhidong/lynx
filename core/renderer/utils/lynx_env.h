@@ -164,6 +164,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
     ENABLE_PAUSE_ELEMENT_VSYNC_IN_BACKGROUND,
     ENABLE_UNIFIED_GESTURE_HANDLER,
     ENABLE_FFRT_CONCURRENT_LOOP_BACKEND,
+    ENABLE_STARLIGHT_PARALLEL_MEASURE,
     // Please add new enum values above
     END_MARK,  // Keep this as the last enum value, and do not use
   };
@@ -300,6 +301,8 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
              "enable_level_order_traversing"},
             {Key::ENABLE_FFRT_CONCURRENT_LOOP_BACKEND,
              "enable_ffrt_concurrent_loop_backend"},
+            {Key::ENABLE_STARLIGHT_PARALLEL_MEASURE,
+             "enable_starlight_parallel_measure"},
             {Key::ENABLE_HARMONY_DRAW_BEHIND, "enable_harmony_draw_behind"},
             {Key::ENABLE_HARMONY_NEW_IMAGE, "enable_harmony_new_image"},
             {Key::ENABLE_IMAGE_LOAD_SVG, "enable_image_load_svg"},
@@ -503,6 +506,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
   bool EnableQuickJsThreadChecker();
   bool EnableLevelOrderTraversing();
   bool EnableFFRTConcurrentLoopBackend();
+  bool EnableStarlightParallelMeasure();
   bool EnableHarmonyDrawBehind();
   bool EnableHarmonyNewImage();
   bool EnableImageLoadSVG();

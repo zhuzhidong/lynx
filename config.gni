@@ -121,6 +121,12 @@ declare_args() {
 
   # Controls whether to disable RTS DevTool integration
   disable_rts_devtool = false
+
+  # Whether the Starlight layout algorithms may measure children in parallel
+  # on the high priority concurrent loop. It only takes effect on HarmonyOS
+  # builds. When it is false, or on other platforms, the parallel measure is a
+  # stub and layout is serial.
+  enable_starlight_parallel_measure = true
 }
 
 declare_args() {

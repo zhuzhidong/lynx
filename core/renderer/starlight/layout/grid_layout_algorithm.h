@@ -71,6 +71,26 @@ class GridLayoutAlgorithm : public LayoutAlgorithm {
   LayoutUnit TrackPercentBase(Dimension dimension);
   void CalcInlineAxisSizeContributions(MeasureItemCache& item_size_infos);
   void CalcBlockAxisSizeContributions(MeasureItemCache& item_size_infos);
+  // One item of each measure pass, so that a pass can run item by item, in
+  // parallel or not.
+  void CalcInlineAxisSizeContribution(MeasureItemCache& item_size_infos,
+                                      size_t idx);
+  void CalcBlockAxisSizeContribution(MeasureItemCache& item_size_infos,
+                                     size_t idx);
+  void MeasureGridItem(size_t idx);
+  // Measures the items of a size contribution pass in parallel. Returns
+  // false when they were not measured and the serial loop has to run.
+  bool MeasureGridItemsInParallel(MeasureItemCache& item_size_infos,
+                                  bool block_axis_pass);
+  static void InlineContributionThunk(void* context, size_t idx);
+  static void BlockContributionThunk(void* context, size_t idx);
+  static void FinalMeasureThunk(void* context, size_t idx);
+  // What a parallel item measurement needs: this algorithm and the cache the
+  // item writes to.
+  struct ItemMeasureContext {
+    GridLayoutAlgorithm* algorithm;
+    MeasureItemCache* item_size_infos;
+  };
   void ResolveIntrinsicTrackSizes(Dimension dimension,
                                   MeasureItemCache& item_size_infos,
                                   std::vector<float>& base_size,
