@@ -1,8 +1,12 @@
 # FFRT 接入实现报告
 
-> 日期：2026-12-03 · 分支：本地 `develop`，未推送 · 依据：`RFC-FFRT-Integration.md`、`FFRT-IMPLEMENTATION-BRIEF.md`
+> 日期：2026-12-03 · 依据：`RFC-FFRT-Integration.md`、`FFRT-IMPLEMENTATION-BRIEF.md`
+>
+> 分支：[`feature/ffrt-integration`](https://github.com/zhuzhidong/lynx/tree/feature/ffrt-integration)，已推送到 fork `cct`（`zhuzhidong/lynx`）。
 
-四个步骤都已提交到本地 `develop`，没有推送，没有新建分支，没有改写历史。所有提交都只用明确的路径加入。
+四个步骤的提交都做在本地 `develop` 上，每一步提交时都没有推送、没有新建分支、没有改写历史，所有提交都只用明确的路径加入。四个步骤全部完成并验证之后，按要求从 `develop` 切出 `feature/ffrt-integration`，推送到 fork `cct`。
+
+分支上除了这四个步骤的提交，还有之前就在本地 `develop` 上的 2 个提交（`17e2a4afa`、`6df4f6ef0`），以及本报告和简报的提交。
 
 ## 1. 提交清单
 
